@@ -2,6 +2,25 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+
+#define ARCA_SQLITE_MAX_POOL 16
+
+typedef struct {
+    sqlite3* conns[ARCA_SQLITE_MAX_POOL];
+    int in_use[ARCA_SQLITE_MAX_POOL];
+    int size;
+    char path[512];
+    pthread_mutex_t lock;
+} ArcaSqlitePool;
+
+static void apply_production_pragmas(sqlite3* db) {
+    sqlite3_exec(db, "PRAGMA journal_mode=WAL;", NULL, NULL, NULL);
+    sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", NULL, NULL, NULL);
+    sqlite3_exec(db, "PRAGMA foreign_keys=ON;", NULL, NULL, NULL);
+    sqlite3_exec(db, "PRAGMA temp_store=MEMORY;", NULL, NULL, NULL);
+    sqlite3_busy_timeout(db, 5000);
+}
 
 int64_t arca_sqlite_open(const char* path) {
     sqlite3* db = NULL;
@@ -9,11 +28,54 @@ int64_t arca_sqlite_open(const char* path) {
         if (db) sqlite3_close(db);
         return 0;
     }
-    // Production-ready defaults per Arca Master Plan 7.3
-    sqlite3_exec(db, "PRAGMA journal_mode=WAL;", NULL, NULL, NULL);
-    sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", NULL, NULL, NULL);
-    sqlite3_busy_timeout(db, 5000);
+    apply_production_pragmas(db);
     return (int64_t)(intptr_t)db;
+}
+
+int64_t arca_sqlite_pool_create(const char* path, int32_t pool_size) {
+    if (!path || pool_size <= 0) return 0;
+    if (pool_size > ARCA_SQLITE_MAX_POOL) pool_size = ARCA_SQLITE_MAX_POOL;
+    ArcaSqlitePool* pool = (ArcaSqlitePool*)calloc(1, sizeof(ArcaSqlitePool));
+    if (!pool) return 0;
+    pthread_mutex_init(&pool->lock, NULL);
+    pool->size = pool_size;
+    snprintf(pool->path, sizeof(pool->path), "%s", path);
+    for (int i = 0; i < pool_size; i++) {
+        if (sqlite3_open(path, &pool->conns[i]) == SQLITE_OK) {
+            apply_production_pragmas(pool->conns[i]);
+        }
+    }
+    return (int64_t)(intptr_t)pool;
+}
+
+int64_t arca_sqlite_pool_acquire(int64_t pool_handle) {
+    ArcaSqlitePool* pool = (ArcaSqlitePool*)(intptr_t)pool_handle;
+    if (!pool) return 0;
+    pthread_mutex_lock(&pool->lock);
+    int64_t conn = 0;
+    for (int i = 0; i < pool->size; i++) {
+        if (!pool->in_use[i] && pool->conns[i]) {
+            pool->in_use[i] = 1;
+            conn = (int64_t)(intptr_t)pool->conns[i];
+            break;
+        }
+    }
+    pthread_mutex_unlock(&pool->lock);
+    return conn;
+}
+
+void arca_sqlite_pool_release(int64_t pool_handle, int64_t conn_handle) {
+    ArcaSqlitePool* pool = (ArcaSqlitePool*)(intptr_t)pool_handle;
+    sqlite3* db = (sqlite3*)(intptr_t)conn_handle;
+    if (!pool || !db) return;
+    pthread_mutex_lock(&pool->lock);
+    for (int i = 0; i < pool->size; i++) {
+        if (pool->conns[i] == db) {
+            pool->in_use[i] = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&pool->lock);
 }
 
 int32_t arca_sqlite_exec(int64_t handle, const char* sql) {
@@ -22,16 +84,60 @@ int32_t arca_sqlite_exec(int64_t handle, const char* sql) {
     return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK ? 0 : -1;
 }
 
-int64_t arca_sqlite_query_int(int64_t handle, const char* sql) {
+int64_t arca_sqlite_prepare(int64_t handle, const char* sql) {
     sqlite3* db = (sqlite3*)(intptr_t)handle;
-    if (!db || !sql) return -1;
+    if (!db || !sql) return 0;
     sqlite3_stmt* stmt = NULL;
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) return 0;
+    return (int64_t)(intptr_t)stmt;
+}
+
+int32_t arca_sqlite_bind_int(int64_t stmt_h, int32_t idx, int64_t val) {
+    sqlite3_stmt* stmt = (sqlite3_stmt*)(intptr_t)stmt_h;
+    if (!stmt) return -1;
+    return sqlite3_bind_int64(stmt, idx, val) == SQLITE_OK ? 0 : -1;
+}
+
+int32_t arca_sqlite_bind_text(int64_t stmt_h, int32_t idx, const char* text) {
+    sqlite3_stmt* stmt = (sqlite3_stmt*)(intptr_t)stmt_h;
+    if (!stmt) return -1;
+    return sqlite3_bind_text(stmt, idx, text ? text : "", -1, SQLITE_TRANSIENT) == SQLITE_OK ? 0 : -1;
+}
+
+int32_t arca_sqlite_step(int64_t stmt_h) {
+    sqlite3_stmt* stmt = (sqlite3_stmt*)(intptr_t)stmt_h;
+    if (!stmt) return -1;
+    int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) return 1;
+    if (rc == SQLITE_DONE) return 0;
+    return -1;
+}
+
+int64_t arca_sqlite_col_int(int64_t stmt_h, int32_t col) {
+    sqlite3_stmt* stmt = (sqlite3_stmt*)(intptr_t)stmt_h;
+    return stmt ? sqlite3_column_int64(stmt, col) : 0;
+}
+
+const char* arca_sqlite_col_text(int64_t stmt_h, int32_t col) {
+    sqlite3_stmt* stmt = (sqlite3_stmt*)(intptr_t)stmt_h;
+    if (!stmt) return "";
+    const unsigned char* txt = sqlite3_column_text(stmt, col);
+    return txt ? (const char*)txt : "";
+}
+
+void arca_sqlite_finalize(int64_t stmt_h) {
+    sqlite3_stmt* stmt = (sqlite3_stmt*)(intptr_t)stmt_h;
+    if (stmt) sqlite3_finalize(stmt);
+}
+
+int64_t arca_sqlite_query_int(int64_t handle, const char* sql) {
+    int64_t stmt = arca_sqlite_prepare(handle, sql);
+    if (stmt == 0) return -1;
     int64_t val = 0;
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-        val = sqlite3_column_int64(stmt, 0);
+    if (arca_sqlite_step(stmt) == 1) {
+        val = arca_sqlite_col_int(stmt, 0);
     }
-    sqlite3_finalize(stmt);
+    arca_sqlite_finalize(stmt);
     return val;
 }
 

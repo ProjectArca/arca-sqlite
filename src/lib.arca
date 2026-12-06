@@ -1,10 +1,50 @@
-// arca-sqlite: Embedded Database Library (0.2026.12)
-// Production-ready WAL mode + synchronous=NORMAL + Prepared Statements via Zero-Cost C FFI
+// arca-sqlite: Production Embedded Database Library (0.2026.12)
+// WAL mode + Connection Pool + Prepared Statements + Transactions + Schema Migrations
 
 extern fn arca_sqlite_open(path: string) -> i64
+extern fn arca_sqlite_pool_create(path: string, pool_size: i32) -> i64
+extern fn arca_sqlite_pool_acquire(pool_handle: i64) -> i64
+extern fn arca_sqlite_pool_release(pool_handle: i64, conn_handle: i64)
 extern fn arca_sqlite_exec(handle: i64, sql: string) -> i32
+extern fn arca_sqlite_prepare(handle: i64, sql: string) -> i64
+extern fn arca_sqlite_bind_int(stmt_h: i64, idx: i32, val: i64) -> i32
+extern fn arca_sqlite_bind_text(stmt_h: i64, idx: i32, text: string) -> i32
+extern fn arca_sqlite_step(stmt_h: i64) -> i32
+extern fn arca_sqlite_col_int(stmt_h: i64, col: i32) -> i64
+extern fn arca_sqlite_col_text(stmt_h: i64, col: i32) -> string
+extern fn arca_sqlite_finalize(stmt_h: i64)
 extern fn arca_sqlite_query_int(handle: i64, sql: string) -> i64
 extern fn arca_sqlite_close(handle: i64)
+
+struct Statement {
+    handle: i64
+}
+
+extend Statement {
+    fn bind_int(self, idx: i32, val: i64) -> i32 {
+        arca_sqlite_bind_int(self.handle, idx, val)
+    }
+
+    fn bind_text(self, idx: i32, text: string) -> i32 {
+        arca_sqlite_bind_text(self.handle, idx, text)
+    }
+
+    fn step(self) -> i32 {
+        arca_sqlite_step(self.handle)
+    }
+
+    fn col_int(self, col: i32) -> i64 {
+        arca_sqlite_col_int(self.handle, col)
+    }
+
+    fn col_text(self, col: i32) -> string {
+        arca_sqlite_col_text(self.handle, col)
+    }
+
+    fn finalize(self) {
+        arca_sqlite_finalize(self.handle);
+    }
+}
 
 struct SqliteDb {
     handle: i64
@@ -20,15 +60,54 @@ extend SqliteDb {
         return h;
     }
 
+    fn prepare(self, sql: string) -> Statement {
+        Statement { handle: arca_sqlite_prepare(self.handle, sql) }
+    }
+
     fn exec(self, sql: string) -> i32 {
         arca_sqlite_exec(self.handle, sql)
+    }
+
+    fn begin(self) -> i32 {
+        arca_sqlite_exec(self.handle, "BEGIN IMMEDIATE;")
+    }
+
+    fn commit(self) -> i32 {
+        arca_sqlite_exec(self.handle, "COMMIT;")
+    }
+
+    fn rollback(self) -> i32 {
+        arca_sqlite_exec(self.handle, "ROLLBACK;")
     }
 
     fn query_int(self, sql: string) -> i64 {
         arca_sqlite_query_int(self.handle, sql)
     }
 
+    fn migrate(self, table_sql: string) -> i32 {
+        arca_sqlite_exec(self.handle, table_sql)
+    }
+
     fn close(self) {
         arca_sqlite_close(self.handle);
+    }
+}
+
+struct SqlitePool {
+    handle: i64
+    size: i32
+}
+
+extend SqlitePool {
+    fn new(path: string, size: i32) -> SqlitePool {
+        SqlitePool { handle: arca_sqlite_pool_create(path, size), size: size }
+    }
+
+    fn acquire(self) -> i64 {
+        arca_sqlite_pool_acquire(self.handle)
+    }
+
+    fn release(self, conn: i64) {
+        arca_sqlite_pool_release(self.handle, conn);
     }
 }
