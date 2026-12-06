@@ -35,12 +35,51 @@ typedef struct {
 
 static void safe_ident(const char* in, char* out, size_t cap, int allow_list) {
     size_t j = 0;
-    if (!in) { out[0] = '\0'; return; }
-    for (size_t i = 0; in[i] && j + 1 < cap; i++) {
-        unsigned char c = (unsigned char)in[i];
-        if (isalnum(c) || c == '_' || c == '.' || (allow_list && (c == ',' || c == ' ' || c == '*'))) {
-            out[j++] = (char)c;
+    if (!in || cap == 0) { if (cap) out[0] = '\0'; return; }
+    if (!allow_list) {
+        int dots = 0;
+        for (size_t i = 0; in[i] && j + 1 < cap; i++) {
+            unsigned char c = (unsigned char)in[i];
+            if (c == '.') {
+                if (dots > 0 || j == 0) continue;
+                dots++;
+                out[j++] = '.';
+            } else if (isalnum(c) || c == '_') {
+                if (j == 0 && isdigit(c)) continue;
+                out[j++] = (char)c;
+            }
         }
+        if (j > 0 && out[j - 1] == '.') j--;
+        out[j] = '\0';
+        return;
+    }
+    const char* p = in;
+    while (*p && j + 1 < cap) {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (!*p) break;
+        if (j > 0) {
+            if (j + 2 >= cap) break;
+            out[j++] = ',';
+            out[j++] = ' ';
+        }
+        if (*p == '*' && (p[1] == '\0' || p[1] == ',' || p[1] == ' ')) {
+            out[j++] = '*';
+            p++;
+            continue;
+        }
+        int dots = 0;
+        size_t seg_start = j;
+        while (*p && *p != ',' && *p != ' ' && *p != '\t' && j + 1 < cap) {
+            unsigned char c = (unsigned char)*p++;
+            if (c == '.') {
+                if (dots == 0 && j > seg_start) { dots++; out[j++] = '.'; }
+            } else if (isalnum(c) || c == '_') {
+                if (j == seg_start && isdigit(c)) continue;
+                out[j++] = (char)c;
+            }
+        }
+        if (j > seg_start && out[j - 1] == '.') j--;
+        while (*p && *p != ',') p++;
     }
     out[j] = '\0';
 }
