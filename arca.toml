@@ -1,0 +1,12 @@
+[package]
+name = "arca-sqlite"
+version = "0.2026.12"
+arca = "0.2026.12"
+edition = "2026"
+
+[dependencies]
+
+[c_sources]
+files = ["vendor/sqlite_shim.c"]
+include_dirs = ["vendor"]
+flags = ["-DSQLITE_THREADSAFE=1", "-O2", "-lsqlite3"]

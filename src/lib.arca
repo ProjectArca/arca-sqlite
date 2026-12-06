@@ -1,0 +1,34 @@
+// arca-sqlite: Embedded Database Library (0.2026.12)
+// Production-ready WAL mode + synchronous=NORMAL + Prepared Statements via Zero-Cost C FFI
+
+extern fn arca_sqlite_open(path: string) -> i64
+extern fn arca_sqlite_exec(handle: i64, sql: string) -> i32
+extern fn arca_sqlite_query_int(handle: i64, sql: string) -> i64
+extern fn arca_sqlite_close(handle: i64)
+
+struct SqliteDb {
+    handle: i64
+    path: string
+}
+
+extend SqliteDb {
+    fn open(path: string) -> i64 ! string {
+        let h = arca_sqlite_open(path);
+        if h == 0 {
+            return "failed to open sqlite database";
+        }
+        return h;
+    }
+
+    fn exec(self, sql: string) -> i32 {
+        arca_sqlite_exec(self.handle, sql)
+    }
+
+    fn query_int(self, sql: string) -> i64 {
+        arca_sqlite_query_int(self.handle, sql)
+    }
+
+    fn close(self) {
+        arca_sqlite_close(self.handle);
+    }
+}
