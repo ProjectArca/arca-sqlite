@@ -7,6 +7,6 @@ edition = "2026"
 [dependencies]
 
 [c_sources]
-files = ["vendor/sqlite_shim.c"]
-include_dirs = ["vendor"]
-flags = ["-DSQLITE_THREADSAFE=1", "-O2", "-lsqlite3"]
+files = ["vendor/sqlite3.c", "csrc/shim.c"]
+include_dirs = ["vendor", "csrc"]
+flags = ["-DSQLITE_THREADSAFE=1", "-O2"]

@@ -1,0 +1,23 @@
+// arca-sqlite: Transaction helper
+
+extern fn arca_sqlite_exec(handle: i64, sql: string) -> i32
+
+struct Transaction {
+    db_handle: i64
+    active: bool
+}
+
+extend Transaction {
+    fn begin(db_handle: i64) -> Transaction {
+        arca_sqlite_exec(db_handle, "BEGIN IMMEDIATE;");
+        Transaction { db_handle: db_handle, active: true }
+    }
+
+    fn commit(self) -> i32 {
+        arca_sqlite_exec(self.db_handle, "COMMIT;")
+    }
+
+    fn rollback(self) -> i32 {
+        arca_sqlite_exec(self.db_handle, "ROLLBACK;")
+    }
+}

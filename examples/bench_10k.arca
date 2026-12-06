@@ -1,0 +1,37 @@
+// E2E Proof of Work for arca-sqlite:
+// Inserts 10,000 rows into test.db using real sqlite3.c amalgamation + WAL mode.
+
+extern fn arca_sqlite_open(path: string) -> i64
+extern fn arca_sqlite_exec(handle: i64, sql: string) -> i32
+extern fn arca_sqlite_prepare(handle: i64, sql: string) -> i64
+extern fn arca_sqlite_bind_i64(stmt_h: i64, idx: i32, val: i64) -> i32
+extern fn arca_sqlite_bind_str(stmt_h: i64, idx: i32, text: string) -> i32
+extern fn arca_sqlite_step(stmt_h: i64) -> i32
+extern fn arca_sqlite_reset(stmt_h: i64) -> i32
+extern fn arca_sqlite_finalize(stmt_h: i64)
+extern fn arca_sqlite_query_int(handle: i64, sql: string) -> i64
+extern fn arca_sqlite_close(handle: i64)
+
+fn main() {
+    let db = arca_sqlite_open("/tmp/arca_sqlite_test.db");
+    arca_sqlite_exec(db, "DROP TABLE IF EXISTS items;");
+    arca_sqlite_exec(db, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, val INTEGER NOT NULL);");
+    arca_sqlite_exec(db, "BEGIN IMMEDIATE;");
+
+    let stmt = arca_sqlite_prepare(db, "INSERT INTO items (id, name, val) VALUES (?, ?, ?);");
+    let i = 1;
+    while i <= 10000 {
+        arca_sqlite_bind_i64(stmt, 1, i);
+        arca_sqlite_bind_str(stmt, 2, "arca_row");
+        arca_sqlite_bind_i64(stmt, 3, i * 2);
+        arca_sqlite_step(stmt);
+        arca_sqlite_reset(stmt);
+        i = i + 1;
+    }
+    arca_sqlite_finalize(stmt);
+    arca_sqlite_exec(db, "COMMIT;");
+
+    let cnt = arca_sqlite_query_int(db, "SELECT count(*) FROM items;");
+    println(cnt);
+    arca_sqlite_close(db);
+}
