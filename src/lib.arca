@@ -1,47 +1,105 @@
-// arca-sqlite: Database core API (0.2026.12)
-// Backed by real SQLite amalgamation (vendor/sqlite3.c)
+// arca-sqlite: Database & Connection Pool (WAL mode enabled by default).
 
 extern fn arca_sqlite_open(path: string) -> i64
 extern fn arca_sqlite_errmsg(handle: i64) -> string
 extern fn arca_sqlite_exec(handle: i64, sql: string) -> i32
 extern fn arca_sqlite_prepare(handle: i64, sql: string) -> i64
 extern fn arca_sqlite_query_int(handle: i64, sql: string) -> i64
+extern fn arca_sqlite_changes(handle: i64) -> i64
+extern fn arca_sqlite_last_insert_rowid(handle: i64) -> i64
 extern fn arca_sqlite_close(handle: i64)
 extern fn arca_sqlite_pool_create(path: string, pool_size: i32) -> i64
 extern fn arca_sqlite_pool_acquire(pool_handle: i64) -> i64
 extern fn arca_sqlite_pool_release(pool_handle: i64, conn_handle: i64)
+extern fn arca_sqlite_pool_close(pool_handle: i64)
 
-struct Database {
+import { Statement } from "./stmt"
+
+export struct Database {
     handle: i64
     path: string
 }
 
 extend Database {
-    fn open(path: string) -> i64 ! string {
-        let h = arca_sqlite_open(path);
+    export fn open(path: string) -> Database ! string {
+        let h = arca_sqlite_open(path)
         if h == 0 {
-            return "failed to open sqlite database";
+            return fail("failed to open sqlite database: " + path)
         }
-        return h;
+        Database { handle: h, path: path }
     }
 
-    fn exec(self, sql: string) -> i32 {
+    export fn exec(self, sql: string) -> i32 ! string {
+        if arca_sqlite_exec(self.handle, sql) != 0 {
+            return fail(arca_sqlite_errmsg(self.handle))
+        }
+        0
+    }
+
+    export fn exec_raw(self, sql: string) -> i32 {
         arca_sqlite_exec(self.handle, sql)
     }
 
-    fn last_error(self) -> string {
+    export fn last_error(self) -> string {
         arca_sqlite_errmsg(self.handle)
     }
 
-    fn prepare_handle(self, sql: string) -> i64 {
+    export fn prepare(self, sql: string) -> Statement ! string {
+        let st = arca_sqlite_prepare(self.handle, sql)
+        if st == 0 {
+            return fail(arca_sqlite_errmsg(self.handle))
+        }
+        Statement { handle: st }
+    }
+
+    export fn prepare_handle(self, sql: string) -> i64 {
         arca_sqlite_prepare(self.handle, sql)
     }
 
-    fn query_int(self, sql: string) -> i64 {
+    export fn query_int(self, sql: string) -> i64 {
         arca_sqlite_query_int(self.handle, sql)
     }
 
-    fn close(self) {
-        arca_sqlite_close(self.handle);
+    export fn changes(self) -> i64 {
+        arca_sqlite_changes(self.handle)
+    }
+
+    export fn last_insert_rowid(self) -> i64 {
+        arca_sqlite_last_insert_rowid(self.handle)
+    }
+
+    export fn close(self) {
+        arca_sqlite_close(self.handle)
+    }
+}
+
+export struct Pool {
+    handle: i64
+    path: string
+}
+
+extend Pool {
+    export fn connect(path: string, size: i32) -> Pool ! string {
+        let h = arca_sqlite_pool_create(path, size)
+        if h == 0 {
+            return fail("failed to create sqlite pool: " + path)
+        }
+        Pool { handle: h, path: path }
+    }
+
+    export fn acquire(self) -> Database ! string {
+        let conn = arca_sqlite_pool_acquire(self.handle)
+        if conn == 0 {
+            return fail("no available connection in sqlite pool")
+        }
+        Database { handle: conn, path: self.path }
+    }
+
+    export fn release(self, db: Database) {
+        arca_sqlite_pool_release(self.handle, db.handle)
+    }
+
+    export fn close(self) {
+        arca_sqlite_pool_close(self.handle)
     }
 }

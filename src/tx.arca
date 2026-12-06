@@ -1,23 +1,58 @@
-// arca-sqlite: Transaction helper
+// arca-sqlite: Transaction with error-triggered & defer auto-rollback.
 
-extern fn arca_sqlite_exec(handle: i64, sql: string) -> i32
+extern fn arca_sqlite_errmsg(handle: i64) -> string
+extern fn arca_sqlite_prepare(handle: i64, sql: string) -> i64
+extern fn arca_sqlite_tx_begin(db_h: i64) -> i64
+extern fn arca_sqlite_tx_exec(tx_h: i64, sql: string) -> i32
+extern fn arca_sqlite_tx_commit(tx_h: i64) -> i32
+extern fn arca_sqlite_tx_rollback(tx_h: i64) -> i32
+extern fn arca_sqlite_tx_auto_rollback(tx_h: i64)
 
-struct Transaction {
+import { Database } from "./lib"
+import { Statement } from "./stmt"
+
+export struct Transaction {
+    tx_handle: i64
     db_handle: i64
-    active: bool
 }
 
 extend Transaction {
-    fn begin(db_handle: i64) -> Transaction {
-        arca_sqlite_exec(db_handle, "BEGIN IMMEDIATE;");
-        Transaction { db_handle: db_handle, active: true }
+    export fn begin(db: Database) -> Transaction ! string {
+        let th = arca_sqlite_tx_begin(db.handle)
+        if th == 0 {
+            return fail(arca_sqlite_errmsg(db.handle))
+        }
+        Transaction { tx_handle: th, db_handle: db.handle }
     }
 
-    fn commit(self) -> i32 {
-        arca_sqlite_exec(self.db_handle, "COMMIT;")
+    export fn exec(self, sql: string) -> i32 ! string {
+        if arca_sqlite_tx_exec(self.tx_handle, sql) != 0 {
+            return fail(arca_sqlite_errmsg(self.db_handle))
+        }
+        0
     }
 
-    fn rollback(self) -> i32 {
-        arca_sqlite_exec(self.db_handle, "ROLLBACK;")
+    export fn prepare(self, sql: string) -> Statement ! string {
+        let st = arca_sqlite_prepare(self.db_handle, sql)
+        if st == 0 {
+            arca_sqlite_tx_rollback(self.tx_handle)
+            return fail(arca_sqlite_errmsg(self.db_handle))
+        }
+        Statement { handle: st }
+    }
+
+    export fn commit(self) -> i32 ! string {
+        if arca_sqlite_tx_commit(self.tx_handle) != 0 {
+            return fail(arca_sqlite_errmsg(self.db_handle))
+        }
+        0
+    }
+
+    export fn rollback(self) -> i32 {
+        arca_sqlite_tx_rollback(self.tx_handle)
+    }
+
+    export fn auto_rollback(self) {
+        arca_sqlite_tx_auto_rollback(self.tx_handle)
     }
 }

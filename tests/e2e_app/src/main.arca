@@ -1,0 +1,126 @@
+import { get } from "std/env"
+import { assert_eq, assert_eq_str, assert_true, assert_false, report } from "std/testing"
+import { Database, Pool } from "arca-sqlite"
+import { Transaction } from "arca-sqlite/tx"
+import { QueryBuilder } from "arca-sqlite/query"
+import { Migrator } from "arca-sqlite/migrator"
+
+fn do_commit_tx(db: Database) -> i64 ! string {
+    let tx = Transaction.begin(db)?
+    defer tx.auto_rollback()
+
+    let st = tx.prepare("INSERT INTO users (name, score) VALUES (?, ?)")?
+    st.bind_str(1, "committed_user")
+    st.bind_i64(2, 100)
+    st.exec()?
+    tx.commit()?
+    1
+}
+
+fn failing_step() -> i64 ! string {
+    return fail("simulated failure after insert")
+}
+
+fn do_rollback_tx(db: Database) -> i64 ! string {
+    let tx = Transaction.begin(db)?
+    defer tx.auto_rollback()
+
+    let st = tx.prepare("INSERT INTO users (name, score) VALUES (?, ?)")?
+    st.bind_str(1, "rolled_back_user")
+    st.bind_i64(2, 999)
+    st.exec()?
+
+    let _v = failing_step()?
+    tx.commit()?
+    1
+}
+
+fn run_tests(db_path: string) -> i64 ! string {
+    let db = Database.open(db_path)?
+
+    // 1. Schema migrations (idempotent)
+    let mig = Migrator.new(db)?
+    let m1 = mig.apply(1, "create_users", "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, score INTEGER NOT NULL);")?
+    let m2 = mig.apply(2, "add_idx", "CREATE INDEX idx_users_name ON users(name);")?
+    let m1_dup = mig.apply(1, "create_users", "CREATE TABLE users (id INTEGER PRIMARY KEY);")?
+    assert_true(m1, "migration 1 applied")
+    assert_true(m2, "migration 2 applied")
+    assert_false(m1_dup, "migration 1 skipped on re-run")
+    assert_eq(mig.applied_count(), 2)
+
+    // 2. Transaction commit vs defer auto-rollback on error
+    let c_res = do_commit_tx(db)?
+    assert_eq(c_res, 1)
+
+    let rb_res = do_rollback_tx(db)
+    assert_true(rb_res.is_err, "failing tx returns error")
+    assert_eq(db.query_int("SELECT count(*) FROM users"), 1)
+    assert_eq(db.query_int("SELECT count(*) FROM users WHERE name = 'rolled_back_user'"), 0)
+
+    // 3. QueryBuilder CRUD & SQLi safety
+    let sqli_name = "evil' OR 1=1; --"
+    let ins = QueryBuilder.insert("users")
+    ins.set_str("name", sqli_name)
+    ins.set_i64("score", 50)
+    ins.exec(db)?
+    ins.free()
+
+    let ins2 = QueryBuilder.insert("users")
+    ins2.set_str("name", "alice")
+    ins2.set_i64("score", 80)
+    ins2.exec(db)?
+    ins2.free()
+
+    assert_eq(db.query_int("SELECT count(*) FROM users"), 3)
+
+    let upd = QueryBuilder.update("users")
+    upd.set_i64("score", 95)
+    upd.where_eq("name", sqli_name)
+    upd.exec(db)?
+    upd.free()
+
+    let sel = QueryBuilder.select("users", "id, name, score")
+    sel.where_i64("score", ">=", 90)
+    sel.order_by("score", false)
+    sel.limit(5)
+    let qst = sel.query(db)?
+    assert_true(qst.next_row(), "first row present")
+    let r1 = qst.row()
+    assert_eq_str(r1.get_str(1), "committed_user")
+    assert_eq(r1.get_i64(2), 100)
+    assert_true(qst.next_row(), "second row present")
+    let r2 = qst.row()
+    assert_eq_str(r2.get_str(1), sqli_name)
+    assert_eq(r2.get_i64(2), 95)
+    qst.finalize()
+    sel.free()
+
+    let del = QueryBuilder.delete("users")
+    del.where_eq("name", "alice")
+    del.exec(db)?
+    del.free()
+    assert_eq(db.query_int("SELECT count(*) FROM users"), 2)
+
+    db.close()
+
+    // 4. Connection Pool check
+    let pool = Pool.connect(db_path, 4)?
+    let pconn = pool.acquire()?
+    assert_eq(pconn.query_int("SELECT count(*) FROM users"), 2)
+    pool.release(pconn)
+    pool.close()
+
+    report("arca-sqlite-e2e")
+    0
+}
+
+fn main() -> i32 {
+    let env_p = get("SQLITE_E2E_DB")
+    let db_path = if env_p != "" { env_p } else { "/tmp/arca_sqlite_e2e.db" }
+    let res = run_tests(db_path)
+    if res.is_err {
+        println("FAIL: " + res.err)
+        return 1
+    }
+    0
+}

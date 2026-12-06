@@ -1,0 +1,95 @@
+// arca-sqlite: SQL injection-safe parameterized QueryBuilder (Drizzle/SQLx style).
+
+extern fn arca_sqlite_errmsg(handle: i64) -> string
+extern fn arca_sqlite_qb_new(kind: i32, table: string, cols: string) -> i64
+extern fn arca_sqlite_qb_set_str(qb_h: i64, col: string, val: string)
+extern fn arca_sqlite_qb_set_i64(qb_h: i64, col: string, val: i64)
+extern fn arca_sqlite_qb_where_str(qb_h: i64, col: string, op: string, val: string)
+extern fn arca_sqlite_qb_where_i64(qb_h: i64, col: string, op: string, val: i64)
+extern fn arca_sqlite_qb_order(qb_h: i64, col: string, asc: i32)
+extern fn arca_sqlite_qb_limit(qb_h: i64, limit: i64)
+extern fn arca_sqlite_qb_sql(qb_h: i64) -> string
+extern fn arca_sqlite_qb_prepare(qb_h: i64, db_h: i64) -> i64
+extern fn arca_sqlite_qb_exec(qb_h: i64, db_h: i64) -> i32
+extern fn arca_sqlite_qb_free(qb_h: i64)
+
+import { Database } from "./lib"
+import { Statement } from "./stmt"
+
+export struct QueryBuilder {
+    handle: i64
+}
+
+extend QueryBuilder {
+    export fn select(table: string, cols: string) -> QueryBuilder {
+        QueryBuilder { handle: arca_sqlite_qb_new(0, table, cols) }
+    }
+
+    export fn insert(table: string) -> QueryBuilder {
+        QueryBuilder { handle: arca_sqlite_qb_new(1, table, "") }
+    }
+
+    export fn update(table: string) -> QueryBuilder {
+        QueryBuilder { handle: arca_sqlite_qb_new(2, table, "") }
+    }
+
+    export fn delete(table: string) -> QueryBuilder {
+        QueryBuilder { handle: arca_sqlite_qb_new(3, table, "") }
+    }
+
+    export fn set_str(self, col: string, val: string) {
+        arca_sqlite_qb_set_str(self.handle, col, val)
+    }
+
+    export fn set_i64(self, col: string, val: i64) {
+        arca_sqlite_qb_set_i64(self.handle, col, val)
+    }
+
+    export fn where_eq(self, col: string, val: string) {
+        arca_sqlite_qb_where_str(self.handle, col, "=", val)
+    }
+
+    export fn where_eq_i64(self, col: string, val: i64) {
+        arca_sqlite_qb_where_i64(self.handle, col, "=", val)
+    }
+
+    export fn where_str(self, col: string, op: string, val: string) {
+        arca_sqlite_qb_where_str(self.handle, col, op, val)
+    }
+
+    export fn where_i64(self, col: string, op: string, val: i64) {
+        arca_sqlite_qb_where_i64(self.handle, col, op, val)
+    }
+
+    export fn order_by(self, col: string, asc: bool) {
+        let a = if asc { 1 } else { 0 }
+        arca_sqlite_qb_order(self.handle, col, a)
+    }
+
+    export fn limit(self, n: i64) {
+        arca_sqlite_qb_limit(self.handle, n)
+    }
+
+    export fn sql(self) -> string {
+        arca_sqlite_qb_sql(self.handle)
+    }
+
+    export fn query(self, db: Database) -> Statement ! string {
+        let st = arca_sqlite_qb_prepare(self.handle, db.handle)
+        if st == 0 {
+            return fail(arca_sqlite_errmsg(db.handle))
+        }
+        Statement { handle: st }
+    }
+
+    export fn exec(self, db: Database) -> i32 ! string {
+        if arca_sqlite_qb_exec(self.handle, db.handle) != 0 {
+            return fail(arca_sqlite_errmsg(db.handle))
+        }
+        0
+    }
+
+    export fn free(self) {
+        arca_sqlite_qb_free(self.handle)
+    }
+}

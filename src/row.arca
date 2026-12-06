@@ -1,23 +1,33 @@
-// arca-sqlite: Typed Row getters
+// arca-sqlite: Typed Row getters.
 
+extern fn arca_sqlite_col_count(stmt_h: i64) -> i32
 extern fn arca_sqlite_col_is_null(stmt_h: i64, col: i32) -> i32
 extern fn arca_sqlite_col_i64(stmt_h: i64, col: i32) -> i64
+extern fn arca_sqlite_col_f64(stmt_h: i64, col: i32) -> f64
 extern fn arca_sqlite_col_str(stmt_h: i64, col: i32) -> string
 
-struct Row {
+export struct Row {
     stmt_handle: i64
 }
 
 extend Row {
-    fn is_null(self, col: i32) -> bool {
+    export fn col_count(self) -> i32 {
+        arca_sqlite_col_count(self.stmt_handle)
+    }
+
+    export fn is_null(self, col: i32) -> bool {
         arca_sqlite_col_is_null(self.stmt_handle, col) == 1
     }
 
-    fn get_i64(self, col: i32) -> i64 {
+    export fn get_i64(self, col: i32) -> i64 {
         arca_sqlite_col_i64(self.stmt_handle, col)
     }
 
-    fn get_str(self, col: i32) -> string {
+    export fn get_f64(self, col: i32) -> f64 {
+        arca_sqlite_col_f64(self.stmt_handle, col)
+    }
+
+    export fn get_str(self, col: i32) -> string {
         arca_sqlite_col_str(self.stmt_handle, col)
     }
 }

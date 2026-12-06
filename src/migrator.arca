@@ -1,0 +1,44 @@
+// arca-sqlite: Idempotent sequential schema Migrator (`_arca_migrations`).
+
+import { Database } from "./lib"
+import { Transaction } from "./tx"
+
+export struct Migrator {
+    db: Database
+}
+
+extend Migrator {
+    export fn new(db: Database) -> Migrator ! string {
+        db.exec("CREATE TABLE IF NOT EXISTS _arca_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT DEFAULT (CURRENT_TIMESTAMP));")?
+        Migrator { db: db }
+    }
+
+    export fn is_applied(self, version: i64) -> bool ! string {
+        let st = self.db.prepare("SELECT 1 FROM _arca_migrations WHERE version = ? LIMIT 1")?
+        st.bind_i64(1, version)
+        let hit = st.next_row()
+        st.finalize()
+        hit
+    }
+
+    export fn apply(self, version: i64, name: string, sql: string) -> bool ! string {
+        let already = self.is_applied(version)?
+        if already {
+            return false
+        }
+        let tx = Transaction.begin(self.db)?
+        defer tx.auto_rollback()
+
+        tx.exec(sql)?
+        let st = tx.prepare("INSERT INTO _arca_migrations (version, name) VALUES (?, ?)")?
+        st.bind_i64(1, version)
+        st.bind_str(2, name)
+        st.exec()?
+        tx.commit()?
+        true
+    }
+
+    export fn applied_count(self) -> i64 {
+        self.db.query_int("SELECT count(*) FROM _arca_migrations")
+    }
+}
