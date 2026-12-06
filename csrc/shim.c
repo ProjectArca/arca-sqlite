@@ -97,11 +97,31 @@ int64_t arca_sqlite_col_i64(int64_t stmt_h, int32_t col) {
     return stmt ? sqlite3_column_int64(stmt, col) : 0;
 }
 
+#define ARCA_SQLITE_STR_SLOTS 32
+
 const char* arca_sqlite_col_str(int64_t stmt_h, int32_t col) {
+    static __thread char* slots[ARCA_SQLITE_STR_SLOTS];
+    static __thread size_t caps[ARCA_SQLITE_STR_SLOTS];
+    static __thread size_t next = 0;
+
     sqlite3_stmt* stmt = (sqlite3_stmt*)(intptr_t)stmt_h;
     if (!stmt) return "";
     const unsigned char* txt = sqlite3_column_text(stmt, col);
-    return txt ? (const char*)txt : "";
+    if (!txt) return "";
+
+    size_t len = strlen((const char*)txt);
+    size_t slot = next;
+    next = (next + 1) % ARCA_SQLITE_STR_SLOTS;
+    if (caps[slot] < len + 1) {
+        size_t new_cap = len + 1;
+        if (new_cap < 256) new_cap = 256;
+        char* grown = (char*)realloc(slots[slot], new_cap);
+        if (!grown) return "";
+        slots[slot] = grown;
+        caps[slot] = new_cap;
+    }
+    memcpy(slots[slot], txt, len + 1);
+    return slots[slot];
 }
 
 void arca_sqlite_finalize(int64_t stmt_h) {
